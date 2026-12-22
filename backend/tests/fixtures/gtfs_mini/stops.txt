@@ -1,0 +1,9 @@
+stop_id,stop_name,stop_lat,stop_lon
+A,Stop A,38.40,27.10
+B,Stop B,38.45,27.10
+C,Stop C,38.50,27.10
+D,Stop D,38.5005,27.10
+E,Stop E,38.5005,27.16
+F,Stop F,38.5005,27.22
+G,Stop G,38.40,27.16
+Z,Unserved stop,38.30,27.30

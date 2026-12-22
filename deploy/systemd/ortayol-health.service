@@ -1,0 +1,9 @@
+[Unit]
+Description=Ortayol read-only production health check
+After=docker.service network-online.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=/opt/ortayol/deploy
+ExecStart=/usr/bin/python3 /opt/ortayol/deploy/operations.py health
+UMask=0077

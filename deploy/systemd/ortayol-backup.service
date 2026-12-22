@@ -1,0 +1,9 @@
+[Unit]
+Description=Ortayol private consistent SQLite backup
+After=docker.service
+
+[Service]
+Type=oneshot
+WorkingDirectory=/opt/ortayol/deploy
+ExecStart=/usr/bin/python3 /opt/ortayol/deploy/operations.py backup
+UMask=0077

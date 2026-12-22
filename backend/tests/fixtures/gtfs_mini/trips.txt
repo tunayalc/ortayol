@@ -1,0 +1,13 @@
+route_id,service_id,trip_id
+R1,WK,r1_wk_0800
+R1,WK,r1_wk_0830
+R1,WK,r1_wk_1400
+R1,WK,r1_wk_1500
+R1,WK,r1_wk_night
+R1,WE,r1_we_0900
+R1,WE,r1_we_1500
+R2,WK,r2_wk_0825
+R2,WK,r2_wk_0855
+R2,WK,r2_wk_1430
+R3,HOL,r3_hol_1000
+R3,WE,r3_we_1000

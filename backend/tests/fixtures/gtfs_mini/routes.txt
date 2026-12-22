@@ -1,0 +1,4 @@
+route_id,agency_id,route_short_name,route_long_name,route_type
+R1,MINI,1,A - B - C,3
+R2,MINI,2,D - E - F,3
+R3,MINI,3,A - G,3
