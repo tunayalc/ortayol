@@ -136,6 +136,44 @@ test('boş dönem yol gösterir, sefer verisi olmayan sunucuda erişim katmanı 
   await expect(page.getByRole('table', { name: 'Önerilen buluşma bölgeleri' })).toBeVisible()
 })
 
+// The server answers a file it no longer has with the start page, so an open tab meets this after every update.
+test('güncellemeden sonra açık kalan sayfada şehir paneli kendini bir kez yeniler, olmazsa yol gösterir', async ({ page }) => {
+  let gone = () => loads === 1, loads = 0  // by page load, because the browser may ask for a file twice
+  page.on('request', r => { if (r.isNavigationRequest()) loads++ })
+  await page.route('**/assets/CityPanel-*.js', route => gone() ? route.fulfill({ contentType: 'text/html', body: '<!doctype html><title>Ortayol</title>' }) : route.fallback())
+  await openPanel(page)
+  expect(loads).toBe(2)
+  gone = () => true
+  loads = 0
+  await page.reload()
+  await expect(page.getByRole('heading', { name: 'Şehir paneli açılamadı' })).toBeVisible()
+  await expect(page.getByRole('alert')).toHaveText('Bağlantınızı denetleyip sayfayı yenileyin.')
+  await page.waitForTimeout(500)
+  expect(loads).toBe(1)  // no page that loads itself for ever
+  gone = () => false
+  await page.getByRole('button', { name: 'Sayfayı yenile' }).click()
+  await expect(page.getByRole('heading', { name: 'Gruplara nerede buluşma öneriliyor?' })).toBeVisible()
+})
+
+test('şehir panelinden dönülmüşse eksik dosya yüzünden arama sayfası yenilenmez', async ({ page }) => {
+  await acceptConsent(page)
+  let release, loads = 0
+  const gate = new Promise(resolve => { release = resolve })
+  page.on('request', r => { if (r.isNavigationRequest()) loads++ })
+  await page.route('**/assets/CityPanel-*.js', async route => { await gate; await route.fulfill({ contentType: 'text/html', body: '<!doctype html><title>Ortayol</title>' }) })
+  await page.goto('/')
+  await page.evaluate(() => { location.hash = '#sehir' })
+  await expect(page.getByText('Yükleniyor…')).toBeVisible()
+  await page.goBack()
+  await page.getByLabel('Şehir', { exact: true }).fill('Trabzon')
+  const answered = page.waitForResponse('**/assets/CityPanel-*.js')
+  release()
+  await answered
+  await page.waitForTimeout(500)
+  expect(loads).toBe(1)
+  await expect(page.getByLabel('Şehir', { exact: true })).toHaveValue('Trabzon')
+})
+
 test('şehir paneli dar ekranda yana kaymaz; ana sayfadaki bağlantı yazılanları silmeden yeni sekmede açılır', async ({ page, context }) => {
   await page.setViewportSize({ width: 320, height: 700 })
   await openPanel(page)

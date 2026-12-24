@@ -24,31 +24,37 @@ export function PlacePicker({ label, value, place, onChange, onPick, disabled, a
   const [notice, setNotice] = useState('')
   const [said, setSaid] = useState('')  // what the screen shows anyway, for a screen reader
   const list = useRef(null), searchButton = useRef(null)
+  const turn = useRef(0)  // an answer about a text that is no longer there is dropped
   // The hits must not open behind the bar at the bottom.
   useEffect(() => { if (results?.length) list.current.scrollIntoView({ block: 'nearest' }) }, [results])
+  function forget() { turn.current += 1; setResults(null); setNotice(''); setSaid(''); setWorking('') }
+  useEffect(() => { if (!value) forget() }, [value])  // emptied from outside, with the search or the session
   async function run(kind, task) {
     if (working) return
+    const mine = ++turn.current, current = () => mine === turn.current
     setWorking(kind); setNotice(''); setSaid('')
-    try { await task() } catch (e) { setNotice(e.message) } finally { setWorking('') }
+    try { await task(current) } catch (e) { if (current()) setNotice(e.message) } finally { if (current()) setWorking('') }
   }
-  const search = () => run('search', async () => {
+  const search = () => run('search', async current => {
     const found = await api.searchPlaces(value)
+    if (!current()) return
     setResults(found)
     if (found.length) setSaid(`${found.length} yer bulundu.`)
     else setNotice('Sonuç bulunamadı. Daha ayrıntılı yazmayı deneyin (ör. "Mogan Gölü, Gölbaşı").')
   })
-  const locate = () => run('locate', async () => {
+  const locate = () => run('locate', async current => {
     const point = await getDeviceLocation()
+    if (!current()) return
     setResults(null)
     onPick({ name: 'Bulunduğum konum', address: '', ...point })
   })
   function pick(item) {
     // The chosen hit goes away. The text field would open the keyboard of a phone, so the button beside it takes the focus.
     searchButton.current.focus()
-    setResults(null); setSaid(`${item.name} seçildi.`); onPick(item)
+    forget(); setSaid(`${item.name} seçildi.`); onPick(item)  // a device location still on its way comes too late
   }
   const input = <input aria-label={label} placeholder={compact ? 'Yer adı, link veya koordinat' : 'Ör. Ankara Kalesi ya da harita linki'} value={value} disabled={disabled} maxLength={2048}
-    onChange={e => { onChange(e.target.value); setResults(null) }}
+    onChange={e => { onChange(e.target.value); forget() }}
     onKeyDown={e => { if (e.key === 'Enter' && value.trim().length >= 2) { e.preventDefault(); void search() } }} {...field} />
   return <div className="place-picker">
     {!compact && <span className="field-label" aria-hidden="true">{label}</span>}

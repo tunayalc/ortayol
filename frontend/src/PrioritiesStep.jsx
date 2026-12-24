@@ -97,7 +97,7 @@ function Assistant({ health, checking, onCheck, wishesByRule, text, onText, keep
   const modelReady = health?.ai_ready === true || health?.ai_status === 'configured'
   const available = modelReady || wishesByRule  // fixed rules read the common wishes without the model
   const [open, setOpen] = useState(() => Boolean(text))
-  return <Fold className="card" icon={Sparkles} title="Kendi cümlenizle anlatın" note="İsteğe bağlı" open={open || Boolean(suggestion) || interpreting} onToggle={event => setOpen(event.currentTarget.open)}>
+  return <Fold className="card" rowId="wish" icon={Sparkles} title="Kendi cümlenizle anlatın" note="İsteğe bağlı" open={open || Boolean(suggestion) || interpreting} onToggle={event => setOpen(event.currentTarget.open)}>
     {!available && <div className="status-notice" role="status">
       <div>{health ? 'Bu özellik şu anda kullanılamıyor; yukarıdaki seçeneklerle devam edebilirsiniz.' : 'Bağlantı kontrol ediliyor…'}</div>
       <button type="button" className="secondary" title={connection[health?.ai_status] || 'Bağlantı kontrol ediliyor'} onClick={onCheck} disabled={checking || busy}>

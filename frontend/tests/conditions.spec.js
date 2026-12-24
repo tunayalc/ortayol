@@ -34,6 +34,7 @@ test('preview cancel keeps current values; approved transfer preserves condition
   await expect(page.getByLabel('Taslak TL bütçesi', { exact: true })).toHaveValue('2000')
   await expect(page.getByLabel('Plan şehri', { exact: true })).toHaveValue('')
   await page.getByRole('button', { name: 'Vazgeç', exact: true }).click()
+  await expect(page.locator('#plan-wish')).toBeFocused()  // the pressed button is gone, the keyboard goes on from its row
   await expect(planner(page).getByLabel('TL bütçesi', { exact: true })).toHaveValue('')
   await page.getByRole('button', { name: 'Anlattıklarımdan taslak çıkar' }).click()
   await page.getByRole('button', { name: 'Taslağı kullan' }).click()

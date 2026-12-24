@@ -271,6 +271,125 @@ test('şehir boşken arama başlamaz; ilk adım açılır ve alan hazır bekler'
   expect(posts).toBe(0)
 })
 
+test('“Devam”a iki kez basmak kendiliğinden arama başlatmaz', async ({ page }) => {
+  await acceptConsent(page)
+  let posts = 0
+  page.on('request', r => { if (r.method() === 'POST') posts++ })
+  await page.goto('/')
+  // The button of the next step stands in the same place, so the second tap lands on it.
+  await page.getByRole('button', { name: 'Devam', exact: true }).dblclick()
+  await expect(heading(page, 'Kişiler')).toBeVisible()
+  await page.waitForTimeout(600)
+  expect(posts).toBe(0)
+  await page.getByRole('button', { name: 'Buluşma yerini bul', exact: true }).click()
+  await expect(page.locator('.recommendation-card')).toHaveCount(3)
+})
+
+test('rehberin son düğmesine iki kez basmak arkadaki düğmeyi çalıştırmaz', async ({ page }) => {
+  await acceptConsent(page)
+  let posts = 0
+  page.on('request', r => { if (r.method() === 'POST') posts++ })
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.goto('/')
+  // On a phone the last button of the guide stands right over the button that searches.
+  await openStep(page, 'Öncelikler')
+  await page.getByRole('button', { name: 'Nasıl kullanılır?' }).click()
+  for (let i = 0; i < 3; i++) await page.getByRole('button', { name: 'İleri', exact: true }).click()
+  await page.getByRole('button', { name: 'Başlayalım' }).dblclick()
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  await page.waitForTimeout(600)
+  expect(posts).toBe(0)
+})
+
+test('yanlış alanın açıklaması da alttaki çubuğun üstünde görünür', async ({ page }) => {
+  await acceptConsent(page)
+  await page.goto('/')
+  await openStep(page, 'Kişiler')
+  await page.getByRole('button', { name: 'Konumları ben gireyim' }).click()
+  const places = page.getByLabel('Yer adı, link veya koordinat', { exact: true }), good = ['39.92,32.85', '39.93,32.86', '39.94,32.87']
+  const seen = async (field, remark, what) => {
+    await expect(field, what).toBeFocused()
+    const [box, text, action] = [await field.boundingBox(), await remark.boundingBox(), await bar(page).boundingBox()]
+    const top = await page.locator('.finder .step-bar').evaluate(el => el.getBoundingClientRect().bottom)
+    expect(box.y, what).toBeGreaterThanOrEqual(top)
+    expect(text.y + text.height, what).toBeLessThanOrEqual(action.y)
+  }
+  const wide = page.viewportSize().width
+  for (const [width, height] of onPhone(page) ? [[390, 844], [390, 664], [360, 640], [320, 568]] : [[wide, 1000], [wide, 620]]) {
+    await page.setViewportSize({ width, height })
+    for (const wrong of ['', 'invalid-location']) for (let person = 0; person < 3; person++) {
+      await openStep(page, 'Kişiler')
+      for (let i = 0; i < 3; i++) await places.nth(i).fill(i === person ? wrong : good[i])
+      await openStep(page, 'Öncelikler')
+      await page.getByRole('button', { name: 'Buluşma yerini bul', exact: true }).click()
+      await seen(places.nth(person), page.locator(`#place-${person}-problem`), `${width}x${height}, person ${person + 1}, "${wrong}"`)
+    }
+  }
+})
+
+// Long names without a space must not push the minutes away or run over them.
+test('boşluksuz uzun adlar dakikaların üstüne binmez', async ({ page }) => {
+  await acceptConsent(page)
+  await page.goto('/')
+  await openStep(page, 'Kişiler')
+  await page.getByRole('button', { name: 'Konumları ben gireyim' }).click()
+  for (const [index, place] of ['39.92,32.85', '39.93,32.86', '39.94,32.87'].entries()) {
+    await page.getByLabel('Ad', { exact: true }).nth(index).fill(`Uzunisimlikatilimci${index}`.repeat(3))
+    await page.getByLabel('Yer adı, link veya koordinat', { exact: true }).nth(index).fill(place)
+  }
+  await find(page)
+  await expect(page.locator('.recommendation-card')).toHaveCount(3)
+  await page.locator('summary', { hasText: 'İki mekânı karşılaştır' }).click()
+  // How far a text reaches out of its own box.
+  const over = area => area.evaluate(el => Math.max(...[...el.querySelectorAll('dt, dd, .facts span, .facts strong')].map(part => part.scrollWidth - part.clientWidth)))
+  for (const [width, height] of onPhone(page) ? [[390, 844], [320, 568], [720, 900]] : [[1440, 1000], [1100, 800]]) {
+    await page.setViewportSize({ width, height })
+    expect(await over(page.locator('.comparison')), `comparison ${width}`).toBeLessThanOrEqual(0)
+    const place = await openPlace(page), box = await place.boundingBox()
+    await expect(place.getByText('Uzunisimlikatilimci0'.repeat(3)).first()).toBeVisible()
+    for (const minutes of await place.locator('.facts strong').all()) { const at = await minutes.boundingBox(); if (at) expect(at.x + at.width, `details ${width}`).toBeLessThanOrEqual(box.x + box.width) }
+    if (onPhone(page)) await place.getByRole('button', { name: 'Kapat' }).click()
+    expect(await sideways(page), `${width}`).toBeLessThanOrEqual(0)
+  }
+})
+
+// Windows can replace every colour of the page; what is chosen must still differ from the rest.
+test('yüksek karşıtlıkta seçilenler ayırt edilir', async ({ page }) => {
+  await acceptConsent(page)
+  await page.emulateMedia({ forcedColors: 'active' })
+  await page.goto('/')
+  const look = option => option.evaluate(el => { const { backgroundColor, color } = getComputedStyle(el); return `${backgroundColor} ${color}` })
+  const system = await page.evaluate(() => {
+    const sample = document.body.appendChild(document.createElement('i'))
+    sample.style.cssText = 'forced-color-adjust: none; background: Highlight; color: HighlightText'
+    const { backgroundColor, color } = getComputedStyle(sample)
+    sample.remove()
+    return `${backgroundColor} ${color}`
+  })
+  const differs = async group => {
+    await expect.poll(() => look(group.locator('[aria-pressed=true]').first())).toBe(system)
+    expect(await look(group.locator('[aria-pressed=false]').first())).not.toBe(system)
+    // Every word and icon in the chosen one has the colour that belongs to its background.
+    const colours = await group.locator('[aria-pressed=true]').first().evaluate(el => [el, ...el.querySelectorAll('*')].map(part => getComputedStyle(part).color))
+    expect(new Set(colours).size).toBe(1)
+  }
+  await differs(page.getByRole('group', { name: 'Mekân türü' }))
+  await differs(page.getByRole('group', { name: 'Buluşma saati' }))
+  await openStep(page, 'Öncelikler')
+  await differs(page.locator('.profile-control'))
+  await differs(page.getByRole('group', { name: 'Herkese adil yol süresi' }))
+  const engines = page.getByRole('navigation', { name: 'Ortayol bölümleri' }).getByRole('button')
+  await expect.poll(() => look(engines.first())).toBe(system)
+  expect(await look(engines.last())).not.toBe(system)
+  // The step that is open and the one that has the focus are marked in different ways.
+  const outline = step => stepButton(page, step).evaluate(el => getComputedStyle(el).outlineStyle)
+  await stepButton(page, 'Kişiler').focus()
+  expect(await outline('Öncelikler')).toBe('none')
+  await page.keyboard.press('Tab')
+  await expect(stepButton(page, 'Öncelikler')).toBeFocused()
+  expect(await outline('Öncelikler')).toBe('solid')
+})
+
 test('hiçbir adım uzun sayfaya dönüşmez', async ({ page }) => {
   await acceptConsent(page)
   await page.goto('/')
@@ -318,4 +437,9 @@ test('dar, yatık ve büyük yazılı ekranlarda adımlar ve pencereler yana ta�
   await page.setViewportSize({ width: 390, height: 844 })
   await page.addStyleTag({ content: ':root { font-size: 200% !important }' })
   await walk('200%')
+  // The names of the sample people are not squeezed into a column of single letters.
+  await page.setViewportSize({ width: 320, height: 700 })
+  await openStep(page, 'Kişiler')
+  await page.getByRole('button', { name: 'Örnek konumlarla dene' }).click()
+  for (const name of await page.locator('.participant-row.sample strong').all()) expect((await name.boundingBox()).width).toBeGreaterThan(150)
 })

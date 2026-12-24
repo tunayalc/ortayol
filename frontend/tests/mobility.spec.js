@@ -164,6 +164,30 @@ test('saatleri değiştirmek aynı mekânları yeniden sıralar; aralığı kapa
   await expect(page.getByText(/önceki sonuçlar kaldırıldı/)).toHaveCount(0)
 })
 
+test('yanlış saatle “Sonuçları güncelle” her adımdan saat alanına götürür', async ({ page }) => {
+  await acceptConsent(page)
+  await page.goto('/')
+  await page.getByRole('button', { name: 'Saat aralığı seç' }).click()
+  await find(page)
+  await expect(cards(page)).toHaveCount(3)
+  await openStep(page, 'Yer ve saat')
+  const to = page.getByLabel('En geç'), again = page.getByRole('button', { name: 'Sonuçları güncelle' })
+  await to.fill('10:00')
+  let posts = 0
+  page.on('request', r => { if (r.method() === 'POST') posts++ })
+  // From this step, from another one and once more: the field takes the focus and its remark is on the screen every time.
+  for (const step of ['Yer ve saat', 'Öncelikler', 'Yer ve saat']) {
+    await openStep(page, step)
+    await again.click()
+    await expect(to).toBeFocused()
+    await expect(to).toBeInViewport({ ratio: 1 })
+    const [remark, bar] = [await page.locator('#window-problem').boundingBox(), await page.getByRole('group', { name: 'Sonraki adım' }).boundingBox()]
+    expect(remark.y + remark.height).toBeLessThanOrEqual(bar.y)
+  }
+  expect(posts).toBe(0)
+  await expect(page.locator('.recommendation-card')).toHaveCount(3)
+})
+
 test('uyan saat yoksa nedeni söylenir ve aralık tek dokunuşla genişler', async ({ page }) => {
   await acceptConsent(page)
   const windows = [], note = "Ayşe için bu saatlerde tarifede uygun sefer bulunamadı; süresi Google'dan alındı ve saate göre değişmez."
@@ -245,7 +269,9 @@ test('biri çok önemli olunca diğeri en fazla önemli kalır', async ({ page }
 test('boş sonuçta yalnızca işe yarayan düğmeler sunulur', async ({ page }) => {
   await acceptConsent(page)
   let warnings = ['14:00–19:00 arasındaki saatlere yetişmek için yola çıkma zamanı geçti. Daha geç bir saat aralığı veya başka bir gün seçin.', '3 mekân en az 4.5 puan koşuluna uymadı.']
+  let broken = false
   await page.route('**/api/recommendations', async route => {
+    if (broken) return route.fulfill({ status: 500, json: { detail: 'Sıralama şu anda yapılamadı.' } })
     const response = await route.fetch(), json = await response.json()
     await route.fulfill({ json: { ...json, recommendations: [], warnings } })
   })
@@ -254,8 +280,15 @@ test('boş sonuçta yalnızca işe yarayan düğmeler sunulur', async ({ page })
   await find(page)
   const buttons = page.locator('.empty-results').getByRole('button')
   await expect(buttons).toHaveText(['Saat aralığını genişlet', 'Gün veya ulaşım seç', 'Mekân türünü değiştir'])
+  // The pressed button is locked while it works, so the bar with its message takes the focus.
+  broken = true
+  await buttons.filter({ hasText: 'Saat aralığını genişlet' }).click()
+  const bar = page.getByRole('group', { name: 'Sonraki adım' })
+  await expect(bar.getByRole('alert')).toContainText('Sıralama şu anda yapılamadı.')
+  await expect(bar).toBeFocused()
+  broken = false
   // A wider window cannot give a venue a step-free entrance.
   warnings = ["4 mekânın basamaksız girişi Google'da doğrulanmıyor."]
-  await buttons.filter({ hasText: 'Saat aralığını genişlet' }).click()
+  await page.getByRole('button', { name: 'Sonuçları güncelle' }).click()
   await expect(buttons).toHaveText(['Mekân türünü değiştir'])
 })

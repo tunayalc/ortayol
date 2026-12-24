@@ -13,6 +13,7 @@ export default defineConfig({
   fullyParallel: false,
   workers: 1,
   timeout: 30_000,
+  expect: { timeout: process.env.CI ? 10_000 : 5_000 },  // the shared runners are slower
   reporter: [['list'], ['junit', { outputFile: slot ? `test-results/ui-${slot}.xml` : 'test-results/ui.xml' }]],
   use: { baseURL: `http://127.0.0.1:${web}`, trace: 'retain-on-failure', screenshot: 'only-on-failure' },
   projects: [{ name: 'desktop', use: { viewport: { width: 1440, height: 1000 } } }, { name: 'mobile', use: { viewport: { width: 390, height: 844 } } }],

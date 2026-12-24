@@ -218,14 +218,18 @@ export function useMeeting() {
   };
 
   /** An open room outlives one search: members keep their places for the next meeting. `everything` closes the room as well. */
-  const remove = (everything = false) => task('Buluşma siliniyor', async () => {
-    if (config?.capabilities?.group_invites_v1) {
-      const group = await api.group().catch(cause => { if (everything) throw cause; return null; });
-      if (group && (everything || !group.room)) await api.closeGroup();
-    }
-    await dropScenario();
-    clearMemory(); setNotice('Buluşma verileri temizlendi.');
-  });
+  const remove = async (everything = false) => {
+    let done = false;
+    await task('Buluşma siliniyor', async () => {
+      if (config?.capabilities?.group_invites_v1) {
+        const group = await api.group().catch(cause => { if (everything) throw cause; return null; });
+        if (group && (everything || !group.room)) await api.closeGroup();
+      }
+      await dropScenario();
+      clearMemory(); setNotice('Buluşma verileri temizlendi.'); done = true;
+    });
+    return done;
+  };
 
   const report = (reason: FeedbackReason) => task('Bildirim gönderiliyor', async () => {
     if (!suggestion) return;
@@ -260,6 +264,8 @@ export function useMeeting() {
     /** The results on screen do not follow the form and will not by themselves: the last ranking failed or the people changed. */
     outdated: Boolean(results) && resultsStale && !ranking && !busy && (otherSearch || signature === lastRecalculation.current),
     hasScenario: Boolean(session.scenario),
+    /** The people in the form are not the ones that were searched for; only a new search helps. */
+    otherSearch,
     /** The fields belong to a finished search. While one runs they keep the look they had: closing them would seem to take the entries away. */
     locked: stage ? lockedBefore.current : Boolean(session.scenario), resultsStale, routesReady: session.routesReady };
 }

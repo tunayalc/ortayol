@@ -117,7 +117,7 @@ export function Research({ response, experiment, typedPlaces, outdated, busy, on
   return <Fold title="Araştırma ayrıntıları">
     <div className="tabs">
       {views.map(([id, label]) => <button key={id} type="button" aria-pressed={view === id} onClick={() => setView(id)}>{label}</button>)}
-      <button type="button" className="secondary" disabled={!response?.recommendations.length || outdated || Boolean(busy)} title={outdated ? 'Önce sonuçları güncelleyin' : undefined}
+      <button type="button" className="secondary" disabled={!response?.recommendations.length || outdated || (Boolean(busy) && busy !== 'experiment')} aria-disabled={busy === 'experiment' || undefined} title={outdated ? 'Önce sonuçları güncelleyin' : undefined}
         onClick={async () => { if (await onExperiment()) setView('compare') }}>
         {busy === 'experiment' ? <Loader2 size={16} className="spin" aria-hidden="true" /> : <BarChart3 size={16} aria-hidden="true" />} Deney</button>
     </div>

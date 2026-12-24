@@ -206,8 +206,10 @@ export default function App() {
     if (moved || focusTarget === heading) window.scrollTo(0, 0)
     target?.focus({ preventScroll: true })
     if (!focusTarget) return
-    if (focusTarget !== 'action-bar') (target?.closest('label') || target)?.scrollIntoView({ block: 'nearest' })  // the bar is on the screen anyway
-    setFocusTarget('')
+    // The bar is on the screen anyway. What is wrong with a field stands below it and must be seen as well; the field itself has the last word.
+    const reason = document.getElementById(target?.getAttribute('aria-describedby'))
+    if (focusTarget !== 'action-bar') for (const part of [reason, target?.closest('label') || target]) part?.scrollIntoView({ block: 'nearest' })
+    setFocusTarget(current => current === focusTarget ? '' : current)  // the work that has just begun may have named another field
   }, [step, sheet, focusTarget])
 
   /** Opens a step of the search and puts the focus on a field in it. Nobody is pulled out of the planner for that. */
@@ -373,6 +375,9 @@ export default function App() {
     }
   }
 
+  /** Its buttons go away with it, so the focus moves on: to the row it stood in, or to the bar that shows the search. */
+  function closeSuggestion(next = 'wish') { setIntentSuggestion(null); setFocusTarget(next) }
+
   function applyIntentSuggestion(findPlaces = false) {
     if (!intentSuggestion || intentSuggestion.questions?.length) return
     const next = wishSettings(intentSuggestion, wishForm), people = intentParticipants.length < 2 ? {} : next.participant_proximity_weights
@@ -390,7 +395,7 @@ export default function App() {
     if (next.accessible !== scenarioForm.accessible || next.conditions.required_features.includes('accessible')) accessFromRoom.current = false
     setScenarioForm((current) => ({ ...current, accessible: next.accessible, time_window: next.time_window }))
     setContextMode('continue')
-    setIntentSuggestion(null)
+    closeSuggestion(findPlaces ? 'action-bar' : 'wish')
     if (canReuseRoutes && !needsNewSearch(wishForm, next)) setNextRun(findPlaces ? 'rank-and-show' : 'rank')
     else if (findPlaces && canStartSearch) setNextRun('search')
   }
@@ -617,7 +622,7 @@ export default function App() {
 
   /** True when there is a new comparison to show. */
   async function runExperiment() {
-    if (!canReuseRoutes) return false
+    if (!canReuseRoutes || busy) return false
     const key = activePreferenceKey.current
     setError('')
     try {
@@ -667,7 +672,7 @@ export default function App() {
       setError(''); setSearchNotice(''); setProblem(null)
       setAnnouncement('Arama silindi.'); setFocusTarget('results-heading')
     } catch (err) {
-      setError(err.message)
+      setError(err.message); setFocusTarget('action-bar')
     } finally {
       setBusy('')
     }
@@ -747,7 +752,7 @@ export default function App() {
   function emptyFixes() {
     const reasons = (response?.warnings || []).join(' '), wider = scenarioForm.time_window && canCompareHours && widerWindow(scenarioForm.time_window)
     const unverifiable = conditions.required_features.some(id => id !== 'accessible')
-    const again = change => () => { change(); setNextRun('rank-and-show') }
+    const again = change => () => { setFocusTarget('action-bar'); change(); setNextRun('rank-and-show') }  // the button is locked meanwhile
     const fixes = [
       [maxDuration !== '', /En fazla süre sınırı/, 'Süre sınırını kaldır', again(() => setMaxDuration(''))],
       [minRating !== '', /puan koşuluna/, 'Puan sınırını kaldır', again(() => setMinRating(''))],
@@ -771,10 +776,12 @@ export default function App() {
 
   const placed = participantLocations.filter((person, index) => person.value.trim() && !parsedLocations[index]?.error).length
   const peopleReady = roomMode ? !roomWaiting : inputMode === 'synthetic' || placed === groupSize
+  // A room hands its list over from two places on; until then its panel knows who has added one.
+  const located = roomMode && roomWaiting ? room?.seats.filter(seat => seat.ready).length || 0 : placed
   const voteState = vote && (vote.decision ? 'karar verildi' : 'oylama sürüyor')
   const steps = [
     { id: 'where', name: 'Yer ve saat', ready: Boolean(scenarioForm.city.trim()) && !windowProblem(scenarioForm.time_window), value: placeSummary(scenarioForm) },
-    { id: 'people', name: 'Kişiler', ready: peopleReady, value: `${groupSize} kişi`, state: peopleReady ? '' : `${placed} kişinin yeri belli` },
+    { id: 'people', name: 'Kişiler', ready: peopleReady, value: `${roomMode ? Math.max(groupSize, located) : groupSize} kişi`, state: peopleReady ? '' : `${located} kişinin yeri belli` },
     { id: 'priorities', name: 'Öncelikler', ready: true, value: criteriaProfiles.find(item => item.id === criteriaProfile)?.label || 'Özel' },
     { id: 'results', name: 'Öneriler', ready: recommendations.length > 0 && !outdated, value: response ? `${recommendations.length} öneri` : voteState || '',
       state: !response ? voteState || 'henüz arama yapılmadı' : outdated ? 'güncel değil' : `${recommendations.length} öneri` },
@@ -789,11 +796,18 @@ export default function App() {
       : noRoom ? step !== 'people' && 'Önce “Kişiler” adımında odayı kurun.' : 'Odada en az iki kişinin konum eklemesi bekleniyor.'
     if (searchNotice) return <StatusNotice>{[searchNotice, waiting].filter(Boolean).join(' ')}</StatusNotice>
     if (!runtimeConfig && health?.ai_status === 'backend_unreachable') return <StatusNotice kind="error">Uygulama servisine ulaşılamadı.
-      <button type="button" className="secondary" disabled={checkingAi} onClick={refreshAiStatus}>Yeniden dene</button></StatusNotice>
+      <button type="button" className="secondary" disabled={checkingAi} onClick={fromBar(refreshAiStatus)}>Yeniden dene</button></StatusNotice>
     if (runtimeConfig && !canStartSearch && !(step === 'results' && response)) return <p className="hint" role="status">{selectedCapacity?.reason || runtimeConfig.google_unavailable_reason || 'Google kullanımı şu anda kapalı veya bağlantı doğrulanmadı.'}{canReuseRoutes && ' Mevcut önerilerin tercihlerini güncelleyebilirsiniz.'}</p>
     return waiting ? <p className="hint">{waiting}</p> : null
   }
 
+  // A button that opens the next step or closes a sheet leaves another one under the finger. The second tap of a double
+  // tap must not start a search or a room there.
+  const taps = useRef([])
+  const doubled = ({ timeStamp, clientX, clientY }) => {
+    const [before] = taps.current
+    return Boolean(before) && timeStamp - before.timeStamp < 500 && Math.hypot(clientX - before.clientX, clientY - before.clientY) < 25
+  }
   /** The pressed button makes room for the progress, so the bar keeps the focus until there is something to show. */
   const fromBar = act => () => { setFocusTarget('action-bar'); act() }
 
@@ -806,9 +820,9 @@ export default function App() {
     // The first step leads on, except after a change that took the results away: then only the search is missing.
     if (step === 'where' && (canReuseRoutes || !scenario || !peopleReady)) return open('people', 'Devam', 'primary')
     if (canReuseRoutes) return <>{onward}{open('results', 'Önerileri gör', 'primary')}</>
-    if (noRoom) return step === 'people' ? <>{onward}<button key="create" type="submit" form="new-room" className="primary"><DoorOpen size={18} aria-hidden="true" /> Odayı kur</button></>
+    if (noRoom) return step === 'people' ? <>{onward}<button key="create" type="submit" form="new-room" className="primary" onClick={event => { if (doubled(event)) event.preventDefault() }}><DoorOpen size={18} aria-hidden="true" /> Odayı kur</button></>
       : open('people', 'Kişilere dön', 'primary')
-    const search = <button key="search" type="button" className={voting && vote ? 'secondary' : 'primary'} onClick={fromBar(runPipeline)} disabled={roomWaiting || (!canStartSearch && !canResumeRoutes)}>
+    const search = <button key="search" type="button" className={voting && vote ? 'secondary' : 'primary'} onClick={event => { if (!doubled(event)) fromBar(runPipeline)() }} disabled={roomWaiting || (!canStartSearch && !canResumeRoutes)}>
       <Play size={18} aria-hidden="true" /> {canResumeRoutes ? 'Rotaları tamamla' : 'Buluşma yerini bul'}</button>
     if (voting && vote) return <>{search}{step !== 'results' && open('results', 'Oylamayı gör', 'primary')}</>
     return <>{onward}{search}</>
@@ -818,7 +832,7 @@ export default function App() {
   const themeAction = theme === 'dark' ? 'Açık temaya geç' : 'Koyu temaya geç'
 
   return (
-    <Trail value={trail}><main className="product-shell">
+    <Trail value={trail}><main className="product-shell" onClickCapture={event => { taps.current = [taps.current[1], event] }}>
       <header className="app-header">
         <div className="brand-mark">
           <img className="brand-symbol" src="/favicon.svg" alt="" />
@@ -869,7 +883,7 @@ export default function App() {
               health, checking: checkingAi, onCheck: refreshAiStatus, wishesByRule, text: intentText, onText: value => { setIntentText(value); setIntentSuggestion(null) },
               keep: contextMode === 'continue', onKeep: keep => setContextMode(keep ? 'continue' : 'new'), interpreting, onInterpret: interpretIntent,
               suggestion: intentSuggestion, onChange: setIntentSuggestion, participants: intentParticipants, form: wishForm, hasResults: Boolean(response), reusesRoutes: canReuseRoutes,
-              googleConfigured: health?.google_configured === true, canFind: canReuseRoutes || canStartSearch, onApply: applyIntentSuggestion, onDiscard: () => setIntentSuggestion(null),
+              googleConfigured: health?.google_configured === true, canFind: canReuseRoutes || (canStartSearch && !roomWaiting), onApply: applyIntentSuggestion, onDiscard: () => closeSuggestion(),
             }} />
         </Step>
 

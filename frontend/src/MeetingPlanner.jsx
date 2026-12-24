@@ -59,6 +59,7 @@ export default function MeetingPlanner({ active, step, sheet, go, onClose, onFoc
     const request = ++requestSequence.current
     lock.current = kind; setBusy(kind); setError('')
     if (kind === 'interpret') setProposal(null)
+    else onFocus('action-bar')  // its button is locked meanwhile
     const current = version.current
     try {
       await api.runtimeConfig()
@@ -77,7 +78,7 @@ export default function MeetingPlanner({ active, step, sheet, go, onClose, onFoc
   }
   /** Plans open by themselves; when the server asks for something first, its field is next. */
   function showAnswer({ plans, questions }) {
-    if (plans.length) { go({ step: 'plans' }); return }
+    if (plans.length) { go({ step: 'plans' }); onFocus('plans-heading'); return }
     go({ step: 'plan' })
     if (questions.some(isCity)) onFocus('plan-city')
     else if (questions.some(isCount)) onFocus('plan-count')
@@ -105,13 +106,13 @@ export default function MeetingPlanner({ active, step, sheet, go, onClose, onFoc
 
     <Step id="plan" current={step} title="Birlikte ne yapalım?"
       action={<button type="button" className="text-button" aria-label="Planı temizle" disabled={disabled} onClick={clear}><Trash2 size={16} aria-hidden="true" /> Temizle</button>}>
-      <Fold className="card plan-story" icon={Sparkles} title="Kendi cümlenizle anlatın" note="İsteğe bağlı">
+      <Fold className="card plan-story" rowId="plan-wish" icon={Sparkles} title="Kendi cümlenizle anlatın" note="İsteğe bağlı">
         <label>Konuşma bağlamı<select value={contextMode} onChange={e => { version.current += 1; setContextMode(e.target.value); setProposal(null) }}>
           <option value="continue">Bu planı düzenle</option><option value="new">Yeni bir buluşma</option></select></label>
         <label>Buluşmayı anlat<textarea rows={4} maxLength={1200} disabled={disabled} value={text} onChange={event => { version.current += 1; setText(event.target.value); setProposal(null) }}
           placeholder="Ankara, Gölbaşı'nda yaşıyorum. Üç arkadaş iki saatliğine buluşacağız; sakin ve ekonomik bir şeyler yapalım." /></label>
         <p className="hint">Metin sunucudaki Llama ile işlenir; tam adres veya iletişim bilgisi yazmayın.</p>
-        <button type="button" className="secondary" disabled={Boolean(busy) || disabled || text.trim().length < 5 || !available} onClick={() => run('interpret')}><Sparkles size={16} aria-hidden="true" /> {busy === 'interpret' ? 'Yorumlanıyor…' : 'Anlattıklarımdan taslak çıkar'}</button>
+        <button type="button" className="secondary" disabled={disabled || text.trim().length < 5 || !available} aria-disabled={busy === 'interpret' || undefined} onClick={() => run('interpret')}><Sparkles size={16} aria-hidden="true" /> {busy === 'interpret' ? 'Yorumlanıyor…' : 'Anlattıklarımdan taslak çıkar'}</button>
         {busy === 'interpret' && <StatusNotice kind="loading">Taslak yorumlanıyor. Mevcut bilgiler henüz değişmedi.</StatusNotice>}
         {!available && <p className="hint">Llama şu anda hazır değil. Buluşma bilgileriyle plan oluşturabilirsiniz.</p>}
         {proposal && <div className="planner-proposal" role="status"><h3>Taslağı incele</h3>
@@ -131,10 +132,10 @@ export default function MeetingPlanner({ active, step, sheet, go, onClose, onFoc
           <div className="action-row"><button type="button" className="secondary" disabled={disabled || Boolean(proposal.questions?.length)} onClick={() => {
             version.current += 1; setBrief(proposal.brief); setContextMode('continue')
             if (proposal.selected_plan_id) { setSelected(proposal.selected_plan_id); go({ step: 'plans' }) }
-            else { setResult(null); setSelected(null) }
+            else { setResult(null); setSelected(null); onFocus('plan-wish') }
             setProposal(null)
           }}><Check size={16} aria-hidden="true" /> Taslağı kullan</button>
-            <button type="button" className="secondary" disabled={disabled} onClick={() => setProposal(null)}><X size={16} aria-hidden="true" /> Vazgeç</button></div>
+            <button type="button" className="secondary" disabled={disabled} onClick={() => { setProposal(null); onFocus('plan-wish') }}><X size={16} aria-hidden="true" /> Vazgeç</button></div>
         </div>}
       </Fold>
       <div className="field-grid">

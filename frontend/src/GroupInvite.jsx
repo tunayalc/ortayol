@@ -271,7 +271,7 @@ export function RoomHost({ result, scenarioId = '', people, defaultMode = '', on
       {rooms.length > 0 && <div className="saved-rooms"><h3>Kayıtlı odalarım</h3>
         {rooms.map(r => <div className="saved-room" key={r.key}><strong>{r.name}</strong>
           <button type="button" className="secondary" disabled={disabled} onClick={() => run(async () => { const opened = await api.openRoom(r.key); renameSavedRoom(r.key, opened.name); setRooms(savedRooms()); enter(opened, r.key) })}>Aç</button>
-          <button type="button" className="icon-button" aria-label={`${r.name} kaydını sil`} disabled={disabled} onClick={() => run(async () => {
+          <button type="button" className="icon-button" title="Kaydı sil" aria-label={`${r.name} kaydını sil`} disabled={disabled} onClick={() => run(async () => {
             if (!confirm(`"${r.name}" odasının kaydı ve üye adları silinsin mi? Bu geri alınamaz.`)) return
             try { await api.forgetRoom(r.key) } catch (e) { if (e.status !== 404) throw e }
             forgetRoom(r.key); setRooms(savedRooms()); setNotice('Oda kaydı silindi.'); onFocus('room-status')
@@ -439,7 +439,7 @@ function useGuest(token, onGone) {
   const [goneToken, setGoneToken] = useState(''), [attempt, setAttempt] = useState(0)
   const busyRef = useRef(false), turn = useRef(0), wasReady = useRef(false)
   const over = !token || goneToken === token
-  function end(message) { setView(null); setConnection(''); setGoneToken(token); setNotice({ text: message, error: true }); onGone?.() }
+  function end(message) { wasReady.current = false; setView(null); setConnection(''); setGoneToken(token); setNotice({ text: message, error: true }); onGone?.() }
 
   // News arrives by itself: at once, every 20 seconds, and when the page is looked at again. It stops with the room.
   useEffect(() => {
@@ -485,7 +485,7 @@ function useGuest(token, onGone) {
   }
   const status = notice.text || !connection ? notice : { text: view ? 'Güncel durum alınamadı; kendiliğinden yeniden denenecek.' : connection, error: true }
   const reopen = !over && !view && connection ? () => { setConnection(''); setAttempt(n => n + 1) } : null
-  return { view, setView, status, act, reopen }
+  return { view, setView, status, act, reopen, clear: () => setNotice({ text: '' }) }
 }
 
 const GuestStatus = ({ status, reopen }) => <>
@@ -502,7 +502,7 @@ export function RoomGuest({ join }) {
   const guest = useGuest(token, () => { forgetSeat(join); setToken('') })
   async function enter() {
     if (joining.current) return
-    joining.current = true; setJoinNotice('')
+    joining.current = true; setJoinNotice(''); guest.clear()  // why the last seat ended is old news now
     try {
       await api.runtimeConfig()
       const joined = await api.joinRoom(join, name.trim())

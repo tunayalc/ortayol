@@ -34,10 +34,10 @@ export function Stepper({ label, value, min, max, onChange, disabled = false }) 
   </div>
 }
 
-/** A closed row that opens in place; the note says in short what is inside. */
-export function Fold({ title, note, icon: Icon, className = '', children, ...rest }) {
+/** A closed row that opens in place; the note says in short what is inside. `rowId` lets the row itself take the focus. */
+export function Fold({ title, note, icon: Icon, className = '', rowId, children, ...rest }) {
   return <details className={`fold ${className}`} {...rest}>
-    <summary>{Icon && <Icon size={20} aria-hidden="true" />}<span className="fold-title">{title}</span>{note && <span className="fold-note">{note}</span>}
+    <summary id={rowId}>{Icon && <Icon size={20} aria-hidden="true" />}<span className="fold-title">{title}</span>{note && <span className="fold-note">{note}</span>}
       <ChevronDown size={18} className="fold-arrow" aria-hidden="true" /></summary>
     <div className="fold-body">{children}</div>
   </details>

@@ -105,7 +105,7 @@ function MobileApp({ appearance, setAppearance }: { appearance: string; setAppea
     if (missing?.step === 'place') fail(missing); else go('people');
   }
   async function search(again: boolean) {
-    const missing: Problem | null = m.suggestion ? { step: 'priorities', field: 'wish', message: 'Önce bu öneriyi uygulayın veya vazgeçin.' } : m.hasScenario ? null : firstMissing();
+    const missing: Problem | null = m.suggestion ? { step: 'priorities', field: 'wish', message: 'Önce bu öneriyi uygulayın veya vazgeçin.' } : m.hasScenario && !again ? null : firstMissing();
     if (missing) { fail(missing); return; }
     if (await m.search(roomMode ? () => room.prepareSearch(again) : undefined, again)) { open('results'); return; }
     const { room: { room: seats }, parsed } = latest.current, wrong = parsed.findIndex(p => p.error);
@@ -119,8 +119,9 @@ function MobileApp({ appearance, setAppearance }: { appearance: string; setAppea
   /** Old messages stay behind: beside the delete button they would read as if deleting had failed. */
   const openSettings = () => { m.setError(''); m.setNotice(''); setSettings(true); };
   async function deleteData(everything: boolean) {
-    if (everything && room.room) await room.close();
-    await m.remove(everything);
+    const closed = !everything || !room.room || await room.close();
+    if (!closed) room.hush();  // the next line tries again and says what is wrong
+    if (await m.remove(everything) && !closed) room.ended();
   }
   async function useLocation() {
     setLocating(true); m.setError('');

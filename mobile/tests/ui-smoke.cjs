@@ -8,6 +8,8 @@ async (page) => {
   let partial = false;
   let recommendFails = false;
   let deleteFails = false;
+  let closeFails = 0;  // how many times
+  let newReady = 3, groupDown = false;  // seats with a place in a new room; requests about the room get no answer
   let recommendDelay = 0;
   let sessionFails = false;
   let emptyResult = null;
@@ -101,11 +103,13 @@ async (page) => {
       check(body.query === 'Mogan Gölü', 'Place search sends only the typed text');
       return fulfill(route, [{ name: 'Mogan Gölü', address: 'Gölbaşı/Ankara', lat: 39.773, lng: 32.79 }]);
     }
+    if (path === '/groups/mine' && groupDown) { if (req.method() === 'DELETE') room = null; return route.abort(); }
     if (path === '/groups/mine' && req.method() === 'GET') return fulfill(route, room);
+    if (path === '/groups/mine' && req.method() === 'DELETE' && closeFails-- > 0) return fulfill(route, { detail: 'Test: oda kapatılamadı.' }, 503);
     if (path === '/groups/mine' && req.method() === 'DELETE') { room = null; return route.fulfill({ status: 204 }); }
     if (path === '/groups' && req.method() === 'POST') {
       check(body.room === true && body.name === 'Cuma ekibi', 'Room is created with its name');
-      room = { room: true, name: body.name, saved: false, join: 'J'.repeat(43), capacity: 8, choices: [], expires_in: 7000, seats: people.map((p, i) => ({ name: p.label, ready: true, travel_mode: i === 0 ? 'transit' : null })) };
+      room = { room: true, name: body.name, saved: false, join: 'J'.repeat(43), capacity: 8, choices: [], expires_in: 7000, seats: people.map((p, i) => ({ name: p.label, ready: i < newReady, travel_mode: i === 0 ? 'transit' : null })) };
       return fulfill(route, room);
     }
     if (path === '/groups/save') { room = { ...room, saved: true, name: body.name, owner_key: 'K'.repeat(43) }; return fulfill(route, room); }
@@ -630,6 +634,111 @@ async (page) => {
   await closeSheet();
   await click('tab', 'Kişiler');
   await click('radio', 'Kişileri ekleme yolu: Ben gireyim');
+  // In a room: a group that changed can always be searched for again, and everything is said once.
+  await click('radio', 'Kişileri ekleme yolu: Oda kur');
+  await field('Oda adı').fill('Cuma ekibi');
+  await click('button', 'Oda kur');
+  await page.getByText('Katılanlar (3/8), konum ekleyen: 3', { exact: true }).waitFor();
+  const here = (count, revision) => { room = { ...room, revision, seats: room.seats.map((s, i) => ({ ...s, ready: i < count })) }; };
+  await click('tab', 'Yer ve saat');
+  await field('Şehir').fill('Ankara');
+  await click('radio', 'Ne zaman?: Saat aralığı seç');
+  await click('radio', 'Gün: Bugün');
+  await click('tab', 'Kişiler');
+  here(1, 2);
+  await page.getByText('Katılanlar (3/8), konum ekleyen: 1', { exact: true }).waitFor();
+  const tooFew = page.getByText('Arama için odada en az iki kişinin konum eklemesi gerekiyor.', { exact: true });
+  check(await tooFew.count() === 1, 'A room with one place says what is missing');
+  await click('button', 'Buluşma yeri bul');
+  await page.getByRole('alert').filter({ hasText: 'Arama için odada' }).waitFor();
+  check(await tooFew.count() === 1, 'The same sentence does not stand on the page and in the bar');
+  here(3, 3);
+  await page.getByText('Katılanlar (3/8), konum ekleyen: 3', { exact: true }).waitFor();
+  await click('button', 'Buluşma yeri bul');
+  await card(1).waitFor();
+  const again = page.getByRole('button', { name: 'Güncel bilgilerle yeniden ara', exact: true }), searches = counts['/scenarios'];
+  here(2, 4);
+  await again.waitFor();
+  capacity = false;
+  await again.click();
+  await page.getByRole('alert').filter({ hasText: 'Test kotası kapalı.' }).waitFor();
+  await page.waitForTimeout(300);
+  check(await again.isVisible() && await page.getByRole('button', { name: 'Sonuçları odada oylamaya aç', exact: true }).count() === 0 && counts['/scenarios'] === searches, 'A new search that could not start is still offered, and the old results are not put to the vote');
+  capacity = true;
+  for (let i = 0; i < 5; i++) { await page.clock.fastForward('01:35:00'); await page.waitForTimeout(150); }
+  await again.click();
+  await page.getByText(/^Bu saat aralığı bugün için geçti/).waitFor();
+  check(await selected('Yer ve saat') && await card(1).count() === 0 && counts['/scenarios'] === searches, 'Hours that have passed lead to the hours');
+  await click('radio', 'Gün: Yarın');
+  await again.click();
+  await card(1).waitFor();
+  check(counts['/scenarios'] === searches + 1 && lastScenario.participant_locations.length === 2, 'With other hours the new group is searched for');
+  await click('button', 'Buluşmayı sil');
+  await click('button', 'Verileri sil');
+  await page.getByText('Buluşma verileri temizlendi.').waitFor();
+  await click('tab', 'Yer ve saat');
+  await field('Şehir').fill('Ankara');
+  await click('tab', 'Öncelikler');
+  await page.waitForTimeout(500);
+  room = null;
+  await click('button', 'Buluşma yeri bul');
+  await page.getByText(/^Açık bir oda yok/).waitFor();
+  check(await page.getByText(/Odanın süresi doldu/).count() === 0, 'A room that has ended is told once');
+  newReady = 0;
+  await field('Oda adı').fill('Cuma ekibi');
+  await click('button', 'Oda kur');
+  await page.getByText('Katılanlar (3/8), konum ekleyen: 0', { exact: true }).waitFor();
+  check(await page.getByText(/^Açık bir oda yok/).count() === 0, 'A new room takes the message that none is open');
+  newReady = 3; room = { ...room, seats: room.seats.map(s => ({ ...s, ready: true })) };
+  await page.clock.fastForward('00:08');
+  await page.getByText('Katılanlar (3/8), konum ekleyen: 3', { exact: true }).waitFor();
+  closeFails = 2;
+  await click('button', 'Gizlilik ve ayarlar');
+  await click('button', 'Buluşma verilerimi sil');
+  await click('button', 'Verileri sil');
+  await page.getByText('Test: oda kapatılamadı.', { exact: true }).first().waitFor();
+  await closeSheet();
+  check(await page.getByText('Test: oda kapatılamadı.', { exact: true }).count() === 1, 'A room that could not be closed is told once');
+  closeFails = 1;
+  await click('button', 'Gizlilik ve ayarlar');
+  await click('button', 'Buluşma verilerimi sil');
+  await click('button', 'Verileri sil');
+  await page.getByText('Buluşma verileri temizlendi.').waitFor();
+  await closeSheet();
+  await page.clock.fastForward('00:20');
+  await page.waitForTimeout(300);
+  check(room === null && await page.getByText(/Odanın süresi doldu|kapatılamadı/).count() === 0, 'A room that closes at the second attempt has not run out of time');
+  await click('tab', 'Kişiler');
+  await field('Oda adı').fill('Cuma ekibi');
+  await click('button', 'Oda kur');
+  await page.getByText('Katılanlar (3/8), konum ekleyen: 3', { exact: true }).waitFor();
+  groupDown = true;
+  await click('button', 'Gizlilik ve ayarlar');
+  await click('button', 'Buluşma verilerimi sil');
+  await click('button', 'Verileri sil');
+  await page.getByText(/^Sunucuya ulaşılamıyor/).first().waitFor();
+  await closeSheet();
+  groupDown = false;
+  await page.clock.fastForward('00:20');
+  await page.getByText('Oda kapatıldı.', { exact: true }).waitFor();
+  check(await page.getByText(/Odanın süresi doldu/).count() === 0, 'A room whose closing was not answered is closed, not out of time');
+  await click('button', 'Gizlilik ve ayarlar');
+  await click('button', 'Buluşma verilerimi sil');
+  await click('button', 'Verileri sil');
+  await page.getByText('Buluşma verileri temizlendi.').waitFor();
+  await closeSheet();
+  await click('radio', 'Kişileri ekleme yolu: Ben gireyim');
+  // What was found for a text goes with the text.
+  await field('1. kişinin konumu').fill('Mogan Gölü');
+  await page.getByRole('button', { name: 'Yer adıyla ara', exact: true }).first().click();
+  const hit = page.getByRole('button', { name: 'Mogan Gölü, Gölbaşı/Ankara', exact: true });
+  await hit.waitFor();
+  await click('button', 'Gizlilik ve ayarlar');
+  await click('button', 'Buluşma verilerimi sil');
+  await click('button', 'Verileri sil');
+  await page.getByText('Buluşma verileri temizlendi.').waitFor();
+  await closeSheet();
+  check(await hit.count() === 0 && await field('1. kişinin konumu').inputValue() === '', 'Deleting the data takes the places that were found with it');
   sessionFails = true;
   await page.clock.fastForward('02:05:00');
   await page.getByText(/Oturum süresi doldu/).waitFor();

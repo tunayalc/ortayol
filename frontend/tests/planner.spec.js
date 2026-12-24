@@ -73,6 +73,15 @@ test('Llama interpretation is a preview, not an automatic setting change', async
   await expect(page.locator('.plan-card')).toHaveCount(1)
 })
 
+test('boş “Planlar” adımından istenen planlar gelince başlık odağı alır', async ({ page }) => {
+  await page.getByLabel('Plan şehri', { exact: true }).fill('Ankara')
+  await page.getByLabel('Kaç kişisiniz?', { exact: true }).fill('3')
+  await page.getByRole('navigation', { name: 'Adımlar' }).getByRole('button', { name: /^Planlar/ }).click()
+  await page.getByRole('button', { name: 'Plan öner', exact: true }).click()
+  await expect(page.locator('.plan-card')).toHaveCount(3)
+  await expect(page.locator('#plans-heading')).toBeFocused()
+})
+
 test('missing context and incompatible constraints do not fabricate plans', async ({ page }) => {
   await page.getByRole('button', { name: 'Plan öner', exact: true }).click()
   // The question stands at the field that answers it, and the field is ready to type in.
@@ -96,8 +105,14 @@ test('model outage leaves manual planner usable', async ({ page }) => {
   await tellStory(page, 'Ankara üç kişi buluşalım.')
   await page.getByRole('button', { name: 'Anlattıklarımdan taslak çıkar' }).click()
   await expect(page.getByRole('alert')).toContainText('Llama bağlantısı kurulamadı.')
+  await expect(page.getByRole('button', { name: 'Anlattıklarımdan taslak çıkar' })).toBeFocused()
   await page.getByLabel('Plan şehri', { exact: true }).fill('Ankara')
   await page.getByLabel('Kaç kişisiniz?', { exact: true }).fill('3')
+  // The keyboard stays where the message is when the plans do not come.
+  await page.route('**/api/plans/recommend', route => route.fulfill({ status: 500, json: { detail: 'Planlar şu anda hazırlanamadı.' } }), { times: 1 })
+  await page.getByRole('button', { name: 'Plan öner', exact: true }).click()
+  await expect(page.getByRole('alert')).toContainText('Planlar şu anda hazırlanamadı.')
+  await expect(page.getByRole('group', { name: 'Sonraki adım' })).toBeFocused()
   await page.getByRole('button', { name: 'Plan öner', exact: true }).click()
   await expect(page.locator('.plan-card')).toHaveCount(3)
 })

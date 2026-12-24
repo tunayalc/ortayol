@@ -1,4 +1,4 @@
-import { useState, type ReactNode, type Ref } from 'react';
+import { useEffect, useRef, useState, type ReactNode, type Ref } from 'react';
 import { Keyboard, Pressable, View, type TextInputInstance } from 'react-native';
 import { MapPin, Search } from 'lucide-react-native';
 import { Field, Hint, IconButton, Text, Wrong, useTheme } from './components';
@@ -12,23 +12,38 @@ export function PlaceField({ label, placeholder, value, picked, maxLength, api, 
   const t = useTheme();
   const [results, setResults] = useState<PlaceResult[] | null>(null);
   const [working, setWorking] = useState(false), [notice, setNotice] = useState('');
-  const searchable = Boolean(onPick) && !disabled && !working && value.trim().length >= 2 && !value.includes('://');
+  const turn = useRef(0), latest = useRef(value), asked = useRef<string | null>(null), closing = useRef(false);
+  latest.current = value;
+  // What was found or said belongs to the text it was asked for, whoever changed it; a late answer about it is dropped.
+  useEffect(() => {
+    if (closing.current || asked.current === value) return;
+    turn.current++; asked.current = null; setResults(null); setNotice(''); setWorking(false);
+  }, [value]);
+  const canAsk = (text: string) => Boolean(onPick) && !disabled && text.trim().length >= 2 && !text.includes('://');
+  const searchable = !working && canAsk(value);
   async function search() {
     if (!searchable) return;
-    Keyboard.dismiss();
+    const mine = ++turn.current, current = () => mine === turn.current;
     setWorking(true); setNotice(''); setResults(null);
+    // Under load iOS hands over the last letters only as the keyboard closes.
+    closing.current = true; Keyboard.dismiss();
+    await new Promise(done => setTimeout(done, 100));
+    closing.current = false;
+    const text = asked.current = latest.current;
+    if (!canAsk(text)) { setWorking(false); return; }
     try {
       await api.connect();
-      const found = await api.searchPlaces(value);
+      const found = await api.searchPlaces(text);
+      if (!current()) return;
       setResults(found);
       if (!found.length) setNotice('Sonuç bulunamadı. Daha ayrıntılı yazmayı deneyin (ör. "Mogan Gölü, Gölbaşı").');
-    } catch (e) { setNotice(e instanceof Error ? e.message : 'Yer arama tamamlanamadı.'); }
-    finally { setWorking(false); }
+    } catch (e) { if (current()) setNotice(e instanceof Error ? e.message : 'Yer arama tamamlanamadı.'); }
+    finally { if (current()) setWorking(false); }
   }
   const title = (place: PlaceResult) => place.address && place.address !== place.name ? `${place.name}, ${place.address}` : place.name;
   return <View style={{ gap: 6 }}>
     <Field bare label={label} placeholder={placeholder} inputRef={inputRef} error={error} value={value} selectTextOnFocus={picked} autoCapitalize="none" maxLength={maxLength} editable={editable} returnKeyType="search"
-      onSubmitEditing={() => void search()} onChangeText={text => { setNotice(''); setResults(null); onChangeText(text); }}>
+      onSubmitEditing={() => void search()} onChangeText={onChangeText}>
       {onPick ? <IconButton label="Yer adıyla ara" icon={Search} loading={working} disabled={!searchable && !working} onPress={() => void search()} /> : null}
       {children}
     </Field>

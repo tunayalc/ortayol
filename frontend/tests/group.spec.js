@@ -179,6 +179,15 @@ test('kişi satırında yer adıyla arama sonucu seçilir', async ({ page }) => 
   await field.press('Enter')
   const hits = page.getByRole('list', { name: 'Yer arama sonuçları' })
   await expect(hits).toBeVisible()
+  // What a search had to say goes away as soon as the text is another one.
+  await page.route('**/api/locations/search', route => route.fulfill({ status: 503, json: { detail: 'Yer arama şu anda kullanılamıyor. Bağlantı veya koordinat girebilirsiniz.' } }), { times: 1 })
+  await field.press('Enter')
+  await expect(page.getByText(/Yer arama şu anda kullanılamıyor/)).toBeVisible()
+  await field.fill('39.92,32.85')
+  await expect(page.getByText(/Yer arama şu anda kullanılamıyor/)).toHaveCount(0)
+  await field.fill('Mogan Gölü')
+  await field.press('Enter')
+  await expect(hits).toBeVisible()
   const [found, bar] = [await hits.boundingBox(), await page.getByRole('group', { name: 'Sonraki adım' }).boundingBox()]
   expect(found.y + found.height).toBeLessThanOrEqual(bar.y)
   await page.getByRole('button', { name: /Mogan Gölü/ }).click()
@@ -289,6 +298,70 @@ test('oda: başlangıç noktası değişince arama yeni noktayla yapılır; sonu
     await openStep(page, 'Kişiler')
     await expect(page.getByLabel('Ayşe ağırlığı')).toHaveValue('2')
   } finally { await first.close(); await second.close() }
+})
+
+test('kişi satırında geç gelen cevap yeni yazılanın altına yazılmaz; silinen yazıyla sonuçlar da gider', async ({ page }) => {
+  await acceptConsent(page)
+  let release, reply = []
+  await page.route('**/api/locations/search', async route => { const json = reply; await new Promise(resolve => { release = resolve }); await route.fulfill({ json }) })
+  await openPeople(page)
+  await page.getByRole('button', { name: 'Konumları ben gireyim' }).click()
+  const row = page.locator('.participant-row').first(), field = row.getByLabel('Yer adı, link veya koordinat', { exact: true })
+  const hits = row.getByRole('list', { name: 'Yer arama sonuçları' }), answer = async () => { await expect.poll(() => Boolean(release)).toBe(true); release(); release = null }
+  await field.fill('Mogan'); await field.press('Enter')
+  await field.fill('39.92,32.85')
+  await answer()
+  await page.waitForTimeout(300)
+  await expect(row.getByText(/Sonuç bulunamadı/)).toHaveCount(0)
+  // The next search can begin before the old answer is there.
+  reply = [{ name: 'Mogan Gölü', address: 'Gölbaşı/Ankara', lat: 39.773, lng: 32.79 }]
+  await field.fill('Mogan'); await field.press('Enter')
+  await expect.poll(() => Boolean(release)).toBe(true)
+  const old = release; release = null
+  reply = [{ name: 'Kızılay', address: 'Çankaya/Ankara', lat: 39.92, lng: 32.85 }]
+  await field.fill('Kızılay'); await field.press('Enter')
+  await expect.poll(() => Boolean(release)).toBe(true)
+  old()
+  await page.waitForTimeout(300)
+  await expect(hits).toHaveCount(0)
+  await answer()
+  await expect(hits.getByRole('button')).toHaveText(['KızılayÇankaya/Ankara'])
+  await field.fill('')
+  await expect(hits).toHaveCount(0)
+})
+
+test('kişi satırında seçilen yer, geç gelen cihaz konumuyla değişmez', async ({ page }) => {
+  await acceptConsent(page)
+  await page.addInitScript(() => { navigator.geolocation.getCurrentPosition = done => { window.arrive = () => done({ coords: { latitude: 41, longitude: 29, accuracy: 10 } }) } })
+  await page.route('**/api/locations/search', route => route.fulfill({ json: [{ name: 'Kızılay', address: 'Çankaya/Ankara', lat: 39.92, lng: 32.85 }] }))
+  await openPeople(page)
+  await page.getByRole('button', { name: 'Konumları ben gireyim' }).click()
+  const row = page.locator('.participant-row').first(), field = row.getByLabel('Yer adı, link veya koordinat', { exact: true })
+  await field.fill('Kızılay'); await field.press('Enter')
+  await expect(row.getByRole('list', { name: 'Yer arama sonuçları' })).toBeVisible()
+  await row.getByRole('button', { name: 'Konumum' }).click()
+  await expect.poll(() => page.evaluate(() => Boolean(window.arrive))).toBe(true)
+  await row.getByRole('button', { name: /^Kızılay/ }).click()
+  await page.evaluate(() => window.arrive())
+  await page.waitForTimeout(300)
+  await expect(field).toHaveValue('Kızılay, Çankaya/Ankara')
+  await expect(row.getByRole('button', { name: 'Konumum' })).not.toHaveAttribute('aria-disabled', 'true')
+})
+
+test('oda: boşluksuz uzun üye adı ağırlığın üstüne binmez', async ({ page }) => {
+  await acceptConsent(page)
+  const name = 'Muhammedabdurrahmanoğlugillerdenbirkişi1'
+  await serveRoom(page, () => preparedRoom({ name, seats: [{ id: 'a', name, ready: true, travel_mode: 'transit', managed: false }, { id: 'b', name: 'Ece', ready: false, travel_mode: null, managed: false }] }))
+  await page.route('**/api/groups/locations', route => route.fulfill({ json: [{ id: 'a', lat: 39.92, lng: 32.85, label: name, travel_mode: 'transit' }] }))
+  await openPeople(page)
+  for (const width of [320, 390, page.viewportSize().width]) {
+    await page.setViewportSize({ width, height: 800 })
+    const member = page.locator('.room-member').first(), words = member.locator('strong')
+    await expect(words).toHaveText(name)
+    const [text, out] = [await words.evaluate(el => { const range = document.createRange(); range.selectNodeContents(el); return range.getBoundingClientRect().right }), await member.getByRole('button').boundingBox()]
+    expect(text, `${width}`).toBeLessThanOrEqual(out.x)
+    expect(await sideways(page), `${width}`).toBeLessThanOrEqual(0)
+  }
 })
 
 test('oda: arama silinince ve oylamadan sonra yeniden arayınca oda, kişiler ve bağlantı kalır', async ({ page, browser }) => {
@@ -545,6 +618,23 @@ test('oda: yeni arama veya aramayı silmek süren oylamayı sormadan bitirmez; k
   expect(asked).toHaveLength(3)
 })
 
+test('oda: aramadan sonra biri ayrılırsa kalan kişi adımda sayılmaya devam eder', async ({ page }) => {
+  await acceptConsent(page)
+  let room = preparedRoom()
+  await serveRoom(page, () => room)
+  await openPeople(page)
+  await expect(page.getByLabel('Ali ağırlığı')).toBeVisible()
+  await nameCity(page)
+  await find(page)
+  await expect(page.locator('.recommendation-card')).toHaveCount(3)
+  room = { ...room, revision: 3, seats: room.seats.slice(0, 1) }
+  await lookAgain(page)
+  await expect(page.getByLabel('Ece ağırlığı')).toHaveCount(0)
+  await page.getByRole('button', { name: 'Aramayı sil' }).click()
+  await expect(page.locator('.recommendation-card')).toHaveCount(0)
+  await expect(page.getByRole('navigation', { name: 'Adımlar' }).getByRole('button', { name: /^Kişiler/ })).toHaveAccessibleName('Kişiler, 1 kişinin yeri belli, 1 kişi')
+})
+
 test('oda: açık odaya dönen oda sahibi kaldığı yeri görür: önce kişiler, oylama varsa oylama', async ({ page }) => {
   await acceptConsent(page)
   const choice = (id, name) => ({ id, name, provider: 'x', attributions: [], votes: 2, meeting_time: null })
@@ -787,6 +877,22 @@ test('davetli: sayfa 20 saniyede bir kendini yeniler, yazılanı silmez, oda bit
   await page.clock.runFor(60_000)
   await lookAgain(page)
   expect(calls.length).toBe(before)
+  // Joining what is over is answered once; the older message about the same room makes room for it.
+  await expect(page.getByText('Davet bağlantısı geçersiz veya süresi dolmuş.')).toHaveCount(1)
+  await page.route('**/api/groups/join', route => route.fulfill({ status: 404, json: { detail: 'Bu oda kapanmış veya süresi dolmuş.' } }))
+  await page.getByLabel('Adınız', { exact: true }).fill('Ayşe')
+  await page.getByRole('button', { name: 'Odaya katıl' }).click()
+  await expect(page.getByText('Bu oda kapanmış veya süresi dolmuş.')).toHaveCount(1)
+  await expect(page.locator('.guest-page .error')).toHaveCount(1)
+  // A new seat has nothing to do with what the old one lost.
+  reply = member({ ready: false, travel_mode: null, place_expires_in: null })
+  await page.unroute('**/api/groups/join')
+  await page.route('**/api/groups/join', route => route.fulfill({ json: { ...reply, token: 't'.repeat(43) } }))
+  await page.getByRole('button', { name: 'Odaya katıl' }).click()
+  await expect(page.getByLabel('Başlangıç noktanız', { exact: true })).toBeVisible()
+  await page.clock.runFor(20_000)
+  await expect(page.locator('.guest-page')).not.toContainText('Başlangıç noktanız silindi')
+  await expect(page.locator('.guest-page .error')).toHaveCount(0)
 })
 
 test('davetli: kayıt başarısı hata gibi görünmez; başarısız kayıtta girilenler kalır; sunucunun göndermediği alanlar gizlidir', async ({ page }) => {
@@ -851,6 +957,9 @@ test('oda: kimse katılmadan yazılan istek anlaşılır ve uygulanır', async (
   await page.getByLabel('İsteğiniz').fill('Cumartesi akşam bir kahve içelim, herkes eşit yol gitsin, çevreci olsun')
   await page.getByRole('button', { name: 'Öneri oluştur' }).click()
   await expect(page.getByRole('list', { name: 'Uygulanırsa değişecekler' })).toContainText(/Saat aralığı: Cumartesi .*18:00/)
+  // Nobody has added a place yet, so there is nothing to search with; the bar says so.
+  await expect(page.getByRole('button', { name: 'Uygula ve mekânları bul' })).toBeDisabled()
+  await expect(page.getByText('Odada en az iki kişinin konum eklemesi bekleniyor.')).toBeVisible()
   await page.getByRole('button', { name: 'Değerleri uygula' }).click()
   await openStep(page, 'Yer ve saat')
   await expect(page.getByLabel('En geç')).toHaveValue('22:00')

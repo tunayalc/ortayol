@@ -9,6 +9,7 @@ import type { Group, Participant, RoomPoint, SearchInput } from './types';
 import type { Meeting } from './useMeeting';
 
 const POLL_MS = 7000;
+export const TOO_FEW = 'Arama için odada en az iki kişinin konum eklemesi gerekiyor.';
 
 /** The host's room. Called once in MobileApp so that nothing here is lost when the step changes.
  * `active`: the room entry is selected, on whichever step. Only then is the room polled and copied into the form.
@@ -27,10 +28,11 @@ export function useRoom(m: Meeting, active: boolean) {
   const weights = useRef<Participant[]>([]);  // who had which weight, without places, while the host types people in
   const lock = useRef(false), polling = useRef(false);
   const turn = useRef(0);           // an answer that started before a newer one is dropped
+  const closing = useRef('');       // what to say if the room is gone after the host asked to close it and the answer was lost
   const live = useRef({ m, active, room, known, change });
   live.current = { m, active, room, known, change };
 
-  function show(next: Group | null) { live.current.room = next; setRoom(next); setKnown(true); }
+  function show(next: Group | null) { closing.current = ''; live.current.room = next; setRoom(next); setKnown(true); }
   /** Takes the guests out of the form; a list the host typed is left alone. */
   function dropPeople(rest: Participant[]) {
     const copied = guests.current;
@@ -82,7 +84,7 @@ export function useRoom(m: Meeting, active: boolean) {
   async function accept(next: Group | null) {
     turn.current++;
     if (!next?.room) {
-      if (live.current.room) gone('Odanın süresi doldu. Kayıtlı bir odayı yeniden açabilir veya yeni oda kurabilirsiniz.');
+      if (live.current.room) gone(closing.current || 'Odanın süresi doldu. Kayıtlı bir odayı yeniden açabilir veya yeni oda kurabilirsiniz.');
       else show(null);
       return;
     }
@@ -168,9 +170,9 @@ export function useRoom(m: Meeting, active: boolean) {
     if (!active) return null;
     turn.current++;
     const next = await m.api.group();
-    if (!next?.room) { await accept(null); throw new Error('Açık bir oda yok. Kişiler adımından oda kurun ya da kayıtlı odanızı açın.'); }
+    if (!next?.room) { await accept(null); setNotice(''); throw new Error('Açık bir oda yok. Kişiler adımından oda kurun ya da kayıtlı odanızı açın.'); }
     show(next);
-    if (readySeats(next).length < 2) throw new Error('Arama için odada en az iki kişinin konum eklemesi gerekiyor.');
+    if (readySeats(next).length < 2) throw new Error(TOO_FEW);
     const points = await m.api.groupLocations();
     const people = withWeights(points)(live.current.m.input.participants);
     guests.current = people.map(p => p.value);
@@ -192,16 +194,20 @@ export function useRoom(m: Meeting, active: boolean) {
     room, rooms, working, act, prepareSearch, leave,
     notice: notice || (offline && room ? 'Oda bilgisi güncellenemiyor. Bağlantınız gelince kendiliğinden yenilenir.' : ''),
     dismiss: notice ? () => setNotice('') : undefined,
+    hush: () => setNotice(''),
+    /** The room was closed from outside this hook, so nobody has to be told that it ended. */
+    ended: () => gone(''),
     loading: !known && !notice,
-    changes: active && room && m.hasScenario && change?.lines || [],
+    // A new search that could not start has already brought the newest people into the form, so there is nothing left to compare.
+    changes: active && room && m.hasScenario && (change?.lines || (m.otherSearch && !m.busy && ['Oda bilgileri değişti.'])) || [],
     join: room?.join || rooms.find(r => r.key === openedKey)?.join || '',
     stepFree: needed,
     create: (name: string) => act(async () => {
       if (!known) { const mine = await m.api.group(); if (mine?.room) return mine; }
-      setOpenedKey('');
+      setOpenedKey(''); m.setError('');  // it may say that no room is open
       return m.api.createRoom(name.trim() || 'Oda');
     }),
-    open: (saved: SavedRoom) => act(async () => { const opened = await m.api.openRoom(saved.key); synced.current = ''; setOpenedKey(saved.key); return opened; }),
+    open: (saved: SavedRoom) => act(async () => { m.setError(''); const opened = await m.api.openRoom(saved.key); synced.current = ''; setOpenedKey(saved.key); return opened; }),
     save: (name: string, join: string) => act(async () => {
       const saved = await m.api.saveRoom(name.trim());
       if (saved.owner_key && (saved.join || join)) await store.rememberRoom({ name: saved.name || name.trim(), key: saved.owner_key, join: (saved.join || join)! }, storage);
@@ -213,7 +219,7 @@ export function useRoom(m: Meeting, active: boolean) {
       if (openedKey) { await store.renameRoom(openedKey, renamed.name || name.trim(), storage); await refreshRooms(); }
       return renamed;
     }),
-    close: () => act(async () => { const saved = room?.saved; await m.api.closeGroup(); gone(saved ? 'Buluşma bitti; oda kayıtlı kalıyor.' : 'Oda kapatıldı.'); }),
+    close: () => act(async () => { const done = closing.current = room?.saved ? 'Buluşma bitti; oda kayıtlı kalıyor.' : 'Oda kapatıldı.'; await m.api.closeGroup(); gone(done); }),
     forget: (saved: SavedRoom) => act(async () => {
       try { await m.api.forgetRoom(saved.key); } catch (e) { if (!(e instanceof ApiError && e.status === 404)) throw e; }
       await store.forgetRoom(saved.key, storage); await refreshRooms();

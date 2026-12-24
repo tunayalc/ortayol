@@ -9,7 +9,7 @@ import { Opened } from './reveal';
 import { choiceTitle, memberStatus, readySeats, roomLink, voteTimesDiffer } from './roomStore';
 import type { Group, TravelMode } from './types';
 import type { Meeting } from './useMeeting';
-import type { Room } from './useRoom';
+import { TOO_FEW, type Room } from './useRoom';
 
 function confirm(title: string, message: string, action: string) {
   return new Promise<boolean>(resolve => Alert.alert(title, message, [
@@ -169,7 +169,7 @@ export function RoomHost({ m, room: host }: { m: Meeting; room: Room }) {
     <Hint>Siz de bağlantıyı açıp kendi yerinizi ekleyebilirsiniz. Üyeler birbirinin konumunu görmez.</Hint>
     <Label>{`Katılanlar (${room.seats.length}/${capacity}), konum ekleyen: ${ready}`}</Label>
     {!room.seats.length && <Hint>Henüz kimse katılmadı.</Hint>}
-    {ready < 2 && room.seats.length > 0 && <Notice>Arama için en az iki kişinin konum eklemesi gerekiyor.</Notice>}
+    {ready < 2 && room.seats.length > 0 && m.error !== TOO_FEW && <Notice>{TOO_FEW}</Notice>}
     {room.seats.map((s, i) => <Member key={s.id || i} m={m} room={host} seat={s} index={i} disabled={disabled} />)}
     {/* Never who: only that the group needs it. */}
     {room.step_free && <View style={{ flexDirection: 'row', gap: 8, alignItems: 'center' }}><Accessibility size={18} color={t.accent} /><View style={{ flex: 1 }}><Label>Grupta basamaksız erişim ihtiyacı var; arama buna göre yapılır.</Label></View></View>}

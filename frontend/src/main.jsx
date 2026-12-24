@@ -3,8 +3,20 @@ import { createRoot } from 'react-dom/client'
 import App from './App.jsx'
 import { Guest, RoomGuest } from './GroupInvite'
 import { Consented } from './ConsentGate'
-const CityPanel = lazy(() => import('./CityPanel'))  // the map library loads only on this page
 import './styles.css'
+
+/** A page that was opened before an update asks for files that are gone. Loading it again brings the new ones. If it was
+ * already loaded again, there is no connection or the visitor has gone back to the search, the visitor decides. */
+function CityPanelMissing() {
+  return <main className="guest-page"><span className="eyebrow">Ortayol</span><h1>Şehir paneli açılamadı</h1>
+    <p role="alert">Bağlantınızı denetleyip sayfayı yenileyin.</p>
+    <button type="button" className="primary" onClick={() => location.reload()}>Sayfayı yenile</button><a href="/">Ortayol ana sayfa</a></main>
+}
+const CityPanel = lazy(() => import('./CityPanel').catch(() => {  // the map library loads only on this page
+  if (location.hash !== '#sehir' || !navigator.onLine || performance.getEntriesByType('navigation')[0]?.type === 'reload') return { default: CityPanelMissing }
+  location.reload()
+  return new Promise(() => {})
+}))
 
 // Room, invitation and city pages have no theme button: they follow the saved choice or the device.
 function savedTheme() {
